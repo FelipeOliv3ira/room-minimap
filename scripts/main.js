@@ -22,39 +22,210 @@ const CSS = `
   z-index: 35;
   pointer-events: auto;
   box-sizing: border-box;
-  background: #10141b;
-  border: 1px solid #3a4658;
-  border-radius: 9px;
-  box-shadow: 0 6px 20px #000000a0;
-  color: #cbd5e1;
-  font-family: Arial, sans-serif;
+  background: linear-gradient(180deg, #1a2a6e 0%, #0c1440 100%);
+  border: 2px solid #d9c27a;
+  border-radius: 10px;
+  box-shadow:
+    inset 0 0 0 2px #0a1034,
+    inset 0 0 0 3px #8c7a42,
+    0 8px 26px #000000b0,
+    0 0 22px #3a56c040;
+  color: #e6ecff;
+  font-family: "Modesto Condensed", "Palatino Linotype", "Book Antiqua", Georgia, serif;
   user-select: none;
+  animation: rmm-in 0.35s ease-out;
 }
+
 #${HUD_ID} .rmm-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 10px;
-  padding: 6px 10px;
+  padding: 7px 10px 6px;
   cursor: move;
-  border-bottom: 1px solid #303846;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 2px;
-  color: #b6c4d8;
+  border-bottom: 1px solid #8c7a4266;
+  background: linear-gradient(180deg, #ffffff14, #ffffff00);
 }
+#${HUD_ID} .rmm-header::before { content: ""; width: 18px; }
+
+#${HUD_ID} .rmm-title {
+  flex: 1;
+  text-align: center;
+  font-size: 15px;
+  font-weight: 700;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: #f6e7a8;
+  text-shadow: 0 1px 0 #000, 0 0 8px #f2d57e55;
+}
+#${HUD_ID} .rmm-title::before { content: "✦"; margin-right: 8px; color: #d9c27a; }
+#${HUD_ID} .rmm-title::after  { content: "✦"; margin-left: 8px;  color: #d9c27a; }
+
 #${HUD_ID} .rmm-toggle {
   all: unset;
   cursor: pointer;
-  padding: 0 4px;
+  width: 18px;
+  text-align: center;
   font-size: 13px;
   line-height: 1;
-  color: #8292a8;
+  color: #cbbf8a;
 }
-#${HUD_ID} .rmm-toggle:hover { color: #e9f5ff; }
-#${HUD_ID} .rmm-body { padding: 12px; }
+#${HUD_ID} .rmm-toggle:hover { color: #fff3c4; }
+
+#${HUD_ID} .rmm-body { padding: 10px; }
 #${HUD_ID}.rmm-collapsed .rmm-body { display: none; }
 #${HUD_ID}.rmm-collapsed .rmm-header { border-bottom: none; }
+
+#${HUD_ID} .rmm-sub {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 11px;
+  font-style: italic;
+  letter-spacing: 3px;
+  text-transform: uppercase;
+  color: #9fb0e6;
+}
+#${HUD_ID} .rmm-sub::before,
+#${HUD_ID} .rmm-sub::after {
+  content: "";
+  flex: 1;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #8c7a42aa);
+}
+#${HUD_ID} .rmm-sub::after { transform: scaleX(-1); }
+
+#${HUD_ID} .rmm-mapframe {
+  padding: 14px;
+  border: 1px solid #8c7a4288;
+  border-radius: 7px;
+  background-color: #0a1236;
+  background-image:
+    linear-gradient(#ffffff08 1px, transparent 1px),
+    linear-gradient(90deg, #ffffff08 1px, transparent 1px),
+    radial-gradient(ellipse at 50% 40%, #1c2f78 0%, #0a1236 78%);
+  background-size: 22px 22px, 22px 22px, auto;
+  box-shadow: inset 0 0 18px #000000aa;
+}
+#${HUD_ID} .rmm-map { position: relative; margin: auto; }
+
+#${HUD_ID} .rmm-node {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 5px;
+  border-radius: 7px;
+  background: linear-gradient(180deg, #2c449a 0%, #142155 100%);
+  border: 1px solid #9fb0e6;
+  box-shadow: inset 0 1px 0 #ffffff33, inset 0 0 0 1px #0a1034, 0 3px 8px #000000a0;
+  color: #e6ecff;
+  text-align: center;
+  transition: transform 0.15s, filter 0.15s;
+}
+#${HUD_ID} .rmm-clickable { cursor: pointer; }
+#${HUD_ID} .rmm-clickable:hover { transform: translateY(-1px); filter: brightness(1.18); }
+
+#${HUD_ID} .rmm-tag {
+  font-size: 8px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #9fb0e6;
+}
+#${HUD_ID} .rmm-label {
+  max-width: 100%;
+  font-size: 13px;
+  font-weight: 700;
+  line-height: 1.15;
+  overflow-wrap: anywhere;
+  text-shadow: 0 1px 0 #000;
+}
+
+/* Current place */
+#${HUD_ID} .rmm-active {
+  background: linear-gradient(180deg, #4b5fb8 0%, #1b2a6e 100%);
+  border-color: #f6e7a8;
+  box-shadow: inset 0 1px 0 #ffffff55, inset 0 0 0 1px #0a1034, 0 0 14px #f2d57e90;
+  animation: rmm-pulse 2.4s ease-in-out infinite;
+}
+#${HUD_ID} .rmm-active .rmm-tag { color: #f6e7a8; }
+#${HUD_ID} .rmm-active .rmm-label { color: #ffffff; }
+#${HUD_ID} .rmm-pointer {
+  position: absolute;
+  left: -15px;
+  top: 50%;
+  transform: translate(0, -50%);
+  font-size: 13px;
+  color: #f6e7a8;
+  text-shadow: 0 0 6px #f2d57e;
+  animation: rmm-point 1s ease-in-out infinite;
+}
+
+/* Unknown room (players) */
+#${HUD_ID} .rmm-concealed {
+  background: linear-gradient(180deg, #3a2f66 0%, #171232 100%);
+  border-color: #8a79c4;
+}
+#${HUD_ID} .rmm-concealed .rmm-tag { color: #8a79c4; }
+#${HUD_ID} .rmm-concealed .rmm-label {
+  font-size: 22px;
+  letter-spacing: 4px;
+  color: #cdbfff;
+}
+
+/* GM only */
+#${HUD_ID} .rmm-gmhidden { border-style: dashed; border-color: #e0b04a; }
+#${HUD_ID} .rmm-gmhidden .rmm-tag { color: #e0b04a; }
+#${HUD_ID} .rmm-shadowed {
+  border-style: dashed;
+  border-color: #8a7a50;
+  opacity: 0.5;
+  filter: saturate(0.5);
+}
+#${HUD_ID} .rmm-shadowed .rmm-tag { color: #cbb26a; }
+
+#${HUD_ID} .rmm-legend {
+  display: flex;
+  justify-content: center;
+  gap: 14px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid #8c7a4255;
+  font-size: 9px;
+  letter-spacing: 2px;
+  text-transform: uppercase;
+  color: #9fb0e6;
+}
+#${HUD_ID} .rmm-gem { color: #f6e7a8; }
+#${HUD_ID} .rmm-gem-unknown { color: #cdbfff; }
+#${HUD_ID} .rmm-hint {
+  margin-top: 6px;
+  text-align: center;
+  font-size: 9px;
+  letter-spacing: 1px;
+  color: #e0b04a;
+}
+
+@keyframes rmm-in {
+  from { opacity: 0; transform: translateY(-8px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
+@keyframes rmm-pulse {
+  0%, 100% { box-shadow: inset 0 1px 0 #ffffff55, inset 0 0 0 1px #0a1034, 0 0 8px #f2d57e60; }
+  50%      { box-shadow: inset 0 1px 0 #ffffff55, inset 0 0 0 1px #0a1034, 0 0 20px #f2d57ec0; }
+}
+@keyframes rmm-point {
+  0%, 100% { transform: translate(0, -50%); }
+  50%      { transform: translate(4px, -50%); }
+}
+@media (prefers-reduced-motion: reduce) {
+  #${HUD_ID}, #${HUD_ID} * { animation: none !important; transition: none !important; }
+}
 `;
 
 function injectStyle() {
@@ -333,9 +504,9 @@ function renderMinimap(scene) {
 
       if (!isGM && !shownToPlayers) continue;
 
-      // GM sees paths that players can't see, faded and dashed
+      // GM sees paths that players can't see, faded
       const dim = isGM && !shownToPlayers;
-      const dash = dim ? 'stroke-dasharray="4 5"' : "";
+      const touchesActive = name === active || linkedName === active;
 
       const x1 = (data.x - 1) * STEP_X + CELL_W / 2;
       const y1 = (data.y - 1) * STEP_Y + CELL_H / 2;
@@ -343,12 +514,23 @@ function renderMinimap(scene) {
       const x2 = (linked.x - 1) * STEP_X + CELL_W / 2;
       const y2 = (linked.y - 1) * STEP_Y + CELL_H / 2;
 
-      connections += `
-        <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${dash}
-          stroke="#64748b" stroke-width="3" stroke-linecap="round" opacity="${dim ? 0.3 : 0.65}" />
-        <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${dash}
-          stroke="#a5b4c8" stroke-width="1" stroke-linecap="round" opacity="${dim ? 0.2 : 0.45}" />
-      `;
+      if (dim) {
+        connections += `
+          <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+            stroke="#8a8f9c" stroke-width="2" stroke-linecap="round"
+            stroke-dasharray="2 7" opacity="0.4" />
+        `;
+      } else {
+        connections += `
+          <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+            stroke="#f2d57e" stroke-width="7" stroke-linecap="round"
+            opacity="${touchesActive ? 0.2 : 0.09}" />
+          <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
+            stroke="${touchesActive ? "#fff3c4" : "#e8d58f"}"
+            stroke-width="${touchesActive ? 3 : 2.5}" stroke-linecap="round"
+            stroke-dasharray="1 7" opacity="${touchesActive ? 1 : 0.7}" />
+        `;
+      }
     }
   }
 
@@ -356,6 +538,7 @@ function renderMinimap(scene) {
 
   let nodes = "";
   let anyHidden = false;
+  let anyConcealed = false;
 
   for (const [name, data] of groupRooms) {
     const isActive = name === active;
@@ -373,84 +556,37 @@ function renderMinimap(scene) {
     const concealed = unrevealed && !isGM;       // players see "???"
     const gmHiddenMark = unrevealed && isGM && !shadowed;
 
+    if (concealed) anyConcealed = true;
+
     const label = concealed ? "???" : name;
 
     const tag = isActive
       ? "◆ ATUAL"
       : (shadowed ? "◇ ESCONDIDA" : (gmHiddenMark ? "◇ OCULTA" : "◇ SALA"));
 
-    const tagColor = isActive
-      ? "#70c5ff"
-      : ((shadowed || gmHiddenMark) ? "#e0b04a" : "#78869a");
+    const canToggle = isGM && configHidden;
 
-    const borderColor = isActive
-      ? "#62b9ff"
-      : (shadowed ? "#6b5a35" : (gmHiddenMark ? "#b8923c" : "#596273"));
-
-    const borderStyle = (shadowed || gmHiddenMark) ? "dashed" : "solid";
+    const classes = ["rmm-node"];
+    if (isActive) classes.push("rmm-active");
+    if (concealed) classes.push("rmm-concealed");
+    if (shadowed) classes.push("rmm-shadowed");
+    if (gmHiddenMark) classes.push("rmm-gmhidden");
+    if (canToggle) classes.push("rmm-clickable");
 
     const x = (data.x - 1) * STEP_X;
     const y = (data.y - 1) * STEP_Y;
 
-    const canToggle = isGM && configHidden;
-
     nodes += `
       <div
+        class="${classes.join(" ")}"
         data-room="${esc(name)}"
         data-can-toggle="${canToggle ? 1 : 0}"
         title="${canToggle ? (unrevealed ? "Clique para revelar" : "Clique para ocultar de novo") : ""}"
-        style="
-          position:absolute;
-          left:${x}px;
-          top:${y}px;
-          width:${CELL_W}px;
-          height:${CELL_H}px;
-          box-sizing:border-box;
-
-          display:flex;
-          flex-direction:column;
-          align-items:center;
-          justify-content:center;
-          gap:5px;
-
-          border-radius:9px;
-
-          background:${isActive
-            ? "linear-gradient(145deg,#164c7c,#0c2944)"
-            : "linear-gradient(145deg,#292f3a,#171c25)"};
-
-          border:1px ${borderStyle} ${borderColor};
-
-          box-shadow:${isActive
-            ? "0 0 15px #168bff70,inset 0 0 12px #399aff35"
-            : "0 3px 8px #00000060"};
-
-          color:${isActive ? "#e9f5ff" : "#c4ccd8"};
-          opacity:${shadowed ? 0.55 : (concealed && !isActive ? 0.8 : 1)};
-          cursor:${canToggle ? "pointer" : "default"};
-
-          font-family:Arial,sans-serif;
-          font-size:${concealed ? 16 : 11}px;
-          font-weight:600;
-          text-align:center;
-          padding:5px;
-          overflow:hidden;
-        ">
-        <div style="
-          font-size:9px;
-          letter-spacing:2px;
-          color:${tagColor};
-        ">
-          ${tag}
-        </div>
-
-        <div style="
-          line-height:1.2;
-          max-width:100%;
-          overflow-wrap:anywhere;
-        ">
-          ${esc(label)}
-        </div>
+        style="left:${x}px;top:${y}px;width:${CELL_W}px;height:${CELL_H}px;"
+      >
+        ${isActive ? '<span class="rmm-pointer">▶</span>' : ""}
+        <div class="rmm-tag">${tag}</div>
+        <div class="rmm-label">${esc(label)}</div>
       </div>
     `;
   }
@@ -458,59 +594,42 @@ function renderMinimap(scene) {
   // ===== BODY CONTENT =====
 
   const gmHint = (isGM && anyHidden)
-    ? `<div style="margin-top:6px;text-align:center;font-size:9px;color:#b8923c;">
-         Mestre: clique em uma sala oculta para revelar. Tracejado = jogadores não veem
+    ? `<div class="rmm-hint">
+         Mestre: clique em uma sala oculta para revelar · tracejado = jogadores não veem
        </div>`
     : "";
 
+  const unknownLegend = anyConcealed
+    ? `<span><span class="rmm-gem-unknown">?</span> NÃO EXPLORADA</span>`
+    : "";
+
   const html = `
-    <div style="
-      font-size:10px;
-      letter-spacing:3px;
-      color:#8292a8;
-      margin-bottom:12px;
-      text-align:center;
-    ">
-      ${esc(group.subtitle)}
+    <div class="rmm-sub">${esc(group.subtitle)}</div>
+
+    <div class="rmm-mapframe">
+      <div class="rmm-map" style="width:${mapWidth}px;height:${mapHeight}px;">
+        <svg
+          width="${mapWidth}" height="${mapHeight}"
+          viewBox="0 0 ${mapWidth} ${mapHeight}"
+          style="position:absolute;inset:0;overflow:visible;pointer-events:none;"
+        >
+          ${connections}
+        </svg>
+
+        ${nodes}
+      </div>
     </div>
 
-    <div style="
-      position:relative;
-      width:${mapWidth}px;
-      height:${mapHeight}px;
-      margin:auto;
-    ">
-      <svg
-        width="${mapWidth}" height="${mapHeight}"
-        viewBox="0 0 ${mapWidth} ${mapHeight}"
-        style="position:absolute;inset:0;overflow:visible;pointer-events:none;"
-      >
-        ${connections}
-      </svg>
-
-      ${nodes}
-    </div>
-
-    <div style="
-      margin-top:12px;
-      border-top:1px solid #303846;
-      padding-top:9px;
-      display:flex;
-      justify-content:center;
-      gap:12px;
-      font-size:9px;
-      color:#8492a6;
-    ">
-      <span style="color:#62b9ff;">◆</span>
-      LOCAL ATUAL
-      <span style="color:#78869a;">◇</span>
-      OUTRAS SALAS
+    <div class="rmm-legend">
+      <span><span class="rmm-gem">◆</span> LOCAL ATUAL</span>
+      <span><span class="rmm-gem">◇</span> OUTRAS SALAS</span>
+      ${unknownLegend}
     </div>
     ${gmHint}
   `;
 
   const hud = getHud();
-  hud.style.width = `${mapWidth + 26}px`;
+  hud.style.width = `${mapWidth + 54}px`;
   hud.querySelector(".rmm-title").textContent = group.title;
   hud.querySelector(".rmm-body").innerHTML = html;
 }
