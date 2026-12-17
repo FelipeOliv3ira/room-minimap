@@ -1,0 +1,18 @@
+{
+  "id": "room-minimap",
+  "title": "Room Minimap",
+  "description": "Opens and updates a grouped room minimap on every player's screen when the GM changes the place.",
+  "version": "1.0.0",
+  "compatibility": {
+    "minimum": "13",
+    "verified": "14"
+  },
+  "authors": [
+    { "name": "SIGIL" }
+  ],
+  "esmodules": ["scripts/main.js"],
+  "url": "https://github.com/YOUR_USER/room-minimap",
+  "manifest": "https://github.com/FelipeOliv3ira/room-minimap/releases/latest/download/module.json",
+  "download": "https://github.com/FelipeOliv3ira/room-minimap/releases/latest/download/module.zip",
+  "license": "MIT"
+}
