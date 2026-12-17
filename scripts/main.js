@@ -558,7 +558,7 @@ function renderMinimap(scene) {
 
     if (concealed) anyConcealed = true;
 
-    const label = concealed ? "???" : name;
+    const label = concealed ? "???" : (data.name ?? name);
 
     const tag = isActive
       ? "◆ ATUAL"
@@ -750,7 +750,10 @@ Hooks.on("updateScene", (scene, changes) => {
 
 const LIBRARY_SETTING = "editorLibrary";
 const EDITOR_CSS = `
-.rmm-editor { color: var(--color-text-light-primary); }
+.rmm-editor { color:#262626; font-family:"Signika",sans-serif; font-size:13px; }
+.rmm-editor p,.rmm-editor li,.rmm-editor label,.rmm-editor h3,.rmm-editor small {color:#262626 !important;}
+.rmm-editor input,.rmm-editor select {color:#202020 !important;background:#f0eee8 !important;}
+.rmm-editor button {color:#202020 !important;}
 .rmm-editor .rmm-editor-grid { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
 .rmm-editor .rmm-editor-card { border:1px solid var(--color-border); border-radius:6px; padding:10px; }
 .rmm-editor .rmm-editor-card h3 { margin-top:0; }
@@ -763,8 +766,18 @@ const EDITOR_CSS = `
 `;
 
 function editorLibrary() {
-  try { return foundry.utils.deepClone(game.settings.get(MODULE_ID, LIBRARY_SETTING) ?? { groups:{}, places:{} }); }
-  catch (e) { return { groups:{}, places:{} }; }
+  let lib;
+  try { lib = foundry.utils.deepClone(game.settings.get(MODULE_ID, LIBRARY_SETTING) ?? { groups:{}, places:{} }); }
+  catch (e) { lib = { groups:{}, places:{} }; }
+  lib.groups ??= {}; lib.places ??= {};
+  // Backward compatibility: old places were keyed by their displayed name.
+  // Keep those keys as stable IDs; newly-created places receive independent IDs.
+  for (const [id, place] of Object.entries(lib.places)) {
+    place.id ??= id;
+    place.name ??= id;
+    place.links ??= [];
+  }
+  return lib;
 }
 
 async function saveEditorLibrary(data) {
@@ -777,12 +790,32 @@ function editorSelectOptions(items, selected) {
   ).join("");
 }
 
+const RMM_DIALOG_IDS = ["rmm-editor-main", "rmm-editor-group", "rmm-editor-place", "rmm-confirm-action"];
+function closeRmmDialog(id) { if (ui.windows?.[id]) ui.windows[id].close(); }
+function closeRmmDialogs(except = null) { for (const id of RMM_DIALOG_IDS) if (id !== except) closeRmmDialog(id); }
+function confirmRmmAction(title, message) {
+  closeRmmDialog("rmm-confirm-action");
+  return new Promise(resolve => {
+    new Dialog({ id:"rmm-confirm-action", title, content:`<p>${message}</p>`, buttons:{
+      yes:{label:"Confirmar",icon:'<i class="fas fa-check"></i>',callback:()=>resolve(true)},
+      no:{label:"Cancelar",icon:'<i class="fas fa-times"></i>',callback:()=>resolve(false)}
+    }, default:"no", close:()=>resolve(false) }).render(true);
+  });
+}
+function openRmmImagePicker(targetInput) {
+  const picker = new FilePicker({type:"image", current:targetInput.value || "assets/", callback:path=>{
+    targetInput.value=path; targetInput.dispatchEvent(new Event("change",{bubbles:true}));
+  }});
+  picker.render(true);
+}
+
 function openGroupEditor(groupKey = null) {
+  closeRmmDialogs("rmm-editor-group");
   if (!game.user.isGM) return ui.notifications.error("Apenas o Mestre pode editar o minimapa.");
   const lib = editorLibrary();
   const old = groupKey ? lib.groups[groupKey] : { name:"Nova Região", title:"NOVA REGIÃO", subtitle:"Descrição", columns:5, rows:5 };
   new Dialog({
-    title: groupKey ? `Editar região: ${groupKey}` : "Criar região",
+    id: "rmm-editor-group", title: groupKey ? `Editar região: ${groupKey}` : "Criar região",
     content: `<form class="rmm-editor">
       <div class="form-group"><label>Nome da região (identificador)</label><input name="key" value="${esc(groupKey ?? old.name)}" ${groupKey ? "readonly" : ""} required></div>
       <div class="form-group"><label>Título exibido no minimapa</label><input name="title" value="${esc(old.title ?? old.name)}" required></div>
@@ -802,92 +835,83 @@ function openGroupEditor(groupKey = null) {
   }).render(true);
 }
 
-function openPlaceEditor(placeKey = null) {
+function openPlaceEditor(placeId = null, initialGroup = null) {
+  closeRmmDialogs("rmm-editor-place");
   if (!game.user.isGM) return ui.notifications.error("Apenas o Mestre pode editar o minimapa.");
   const lib = editorLibrary();
-  if (!Object.keys(lib.groups).length) return ui.notifications.warn("Crie uma região antes de adicionar lugares.");
-  const old = placeKey ? lib.places[placeKey] : { name:"Novo Lugar", group:Object.keys(lib.groups)[0], a:"", b:"", x:1, y:1, hidden:true, links:[] };
-  const groupOptions = Object.entries(lib.groups).map(([key,g])=>`<option value="${esc(key)}" ${old.group===key?"selected":""}>${esc(g.name??key)}</option>`).join("");
-  const linkOptions = Object.entries(lib.places).filter(([key])=>key!==placeKey).map(([key,p])=>`<label><input type="checkbox" name="links" value="${esc(key)}" ${(old.links??[]).includes(key)?"checked":""}> ${esc(p.name??key)}</label>`).join("");
+  const old = placeId ? lib.places[placeId] : { name:"Novo Lugar", group:initialGroup ?? Object.keys(lib.groups)[0] ?? null, a:"", b:"", x:1, y:1, hidden:true, links:[] };
+  if (!old) return ui.notifications.error("Lugar não encontrado.");
+  const groupOptions = `<option value="__RMM_UNGROUPED__" ${old.group == null ? "selected" : ""}>Lugares Avulsos (sem minimapa)</option>` + Object.entries(lib.groups).map(([key,g])=>`<option value="${esc(key)}" ${old.group===key?"selected":""}>${esc(g.name??key)}</option>`).join("");
+  const linkOptions = Object.entries(lib.places).filter(([id,p])=>id!==placeId && p.group===old.group).map(([id,p])=>`<label><input type="checkbox" name="links" value="${esc(id)}" ${(old.links??[]).includes(id)?"checked":""}> ${esc(p.name??id)} <small>(${esc(id)})</small></label>`).join("");
   new Dialog({
-    title: placeKey ? `Editar lugar: ${placeKey}` : "Criar lugar",
-    content: `<form class="rmm-editor">
-      <div class="form-group"><label>Nome do lugar</label><input name="key" value="${esc(placeKey??old.name)}" ${placeKey?"readonly":""} required></div>
-      <div class="form-group"><label>Região</label><select name="group">${groupOptions}</select></div>
-      <div class="form-group"><label>Background A (imagem do mapa/cena)</label><input name="a" value="${esc(old.a??"")}" placeholder="assets/backgrounds/maps/Room.png"></div>
-      <div class="form-group"><label>Background B (terreno/fundo)</label><input name="b" value="${esc(old.b??"")}" placeholder="assets/backgrounds/terrains/Stone.png"></div>
-      <div class="rmm-editor-grid">
-        <div class="form-group"><label>Coluna X</label><input name="x" type="number" min="1" value="${Number(old.x??1)}"></div>
-        <div class="form-group"><label>Linha Y</label><input name="y" type="number" min="1" value="${Number(old.y??1)}"></div>
-      </div>
+    id:"rmm-editor-place", title:placeId ? `Editar lugar: ${old.name}` : "Criar lugar",
+    content:`<form class="rmm-editor">
+      <div class="form-group"><label>Nome do lugar</label><input name="name" value="${esc(old.name)}" required></div>
+      <div class="form-group"><label>Grupo</label><select name="group">${groupOptions}</select></div>
+      <div class="form-group"><label>Background A (imagem do mapa/cena)</label><div style="display:flex;gap:5px"><input name="a" value="${esc(old.a??"")}" placeholder="assets/backgrounds/maps/Room.png"><button type="button" data-browse="a">Buscar imagem</button></div><img class="rmm-preview-a" src="${esc(old.a??"")}" style="max-width:100%;max-height:100px;display:${old.a?"block":"none"};margin-top:5px"></div>
+      <div class="form-group"><label>Background B (terreno/fundo)</label><div style="display:flex;gap:5px"><input name="b" value="${esc(old.b??"")}" placeholder="assets/backgrounds/terrains/Stone.png"><button type="button" data-browse="b">Buscar imagem</button></div><img class="rmm-preview-b" src="${esc(old.b??"")}" style="max-width:100%;max-height:100px;display:${old.b?"block":"none"};margin-top:5px"></div>
+      <div class="rmm-editor-grid"><div class="form-group"><label>Coluna X</label><input name="x" type="number" min="1" value="${Number(old.x??1)}"></div><div class="form-group"><label>Linha Y</label><input name="y" type="number" min="1" value="${Number(old.y??1)}"></div></div>
       <div class="form-group"><label><input name="hidden" type="checkbox" ${old.hidden===false?"":"checked"}> Lugar oculto até ser revelado</label></div>
-      <div class="form-group"><label>Conectar a estes lugares</label><div class="rmm-editor-links">${linkOptions||"<em>Crie outros lugares para configurar conexões.</em>"}</div></div>
+      <div class="form-group"><label>Conectar a estes lugares do mesmo grupo</label><div class="rmm-editor-links">${linkOptions||"<em>Crie outros lugares neste grupo para configurar conexões.</em>"}</div></div>
     </form>`,
-    buttons: {
-      save: { label:"Salvar lugar", icon:'<i class="fas fa-save"></i>', callback: async html => {
-        const f=html[0].querySelector("form"), fd=new FormData(f), key=String(fd.get("key")).trim();
-        if (!key) return ui.notifications.error("Informe o nome do lugar.");
-        lib.places[key]={ name:key, group:String(fd.get("group")), a:String(fd.get("a")??"").trim(), b:String(fd.get("b")??"").trim(), x:Math.max(1,Number(fd.get("x"))||1), y:Math.max(1,Number(fd.get("y"))||1), hidden:fd.has("hidden"), links:fd.getAll("links").map(String) };
-        // Keep links reciprocal so the map graph behaves as an undirected network.
-        for (const [other,p] of Object.entries(lib.places)) if (other!==key) p.links=(p.links??[]).filter(n=>n!==key);
-        for (const linked of lib.places[key].links) if (lib.places[linked]) lib.places[linked].links=[...new Set([...(lib.places[linked].links??[]),key])];
-        await saveEditorLibrary(lib); ui.notifications.info("Lugar salvo."); openEditor();
-      }}, cancel:{ label:"Cancelar" }
-    }, default:"save"
+    buttons:{ save:{label:"Salvar lugar",icon:'<i class="fas fa-save"></i>',callback:async html=>{
+      const f=html[0].querySelector("form"), fd=new FormData(f), name=String(fd.get("name")??"").trim();
+      if(!name) return ui.notifications.error("Informe o nome do lugar.");
+      const selected=String(fd.get("group")??"__RMM_UNGROUPED__"), group=selected==="__RMM_UNGROUPED__"?null:selected;
+      const duplicate=Object.entries(lib.places).find(([id,p])=>id!==placeId && String(p.name??id).trim().toLocaleLowerCase()===name.toLocaleLowerCase() && p.group!==group);
+      if(duplicate) return ui.notifications.error(`Não é possível usar "${name}" neste grupo: esse nome já existe em outro grupo (${duplicate[1].group==null?"Lugares Avulsos":lib.groups[duplicate[1].group]?.name??duplicate[1].group}).`);
+      const id=placeId ?? foundry.utils.randomID();
+      lib.places[id]={id,name,group,a:String(fd.get("a")??"").trim(),b:String(fd.get("b")??"").trim(),x:Math.max(1,Number(fd.get("x"))||1),y:Math.max(1,Number(fd.get("y"))||1),hidden:fd.has("hidden"),links:fd.getAll("links").map(String)};
+      for(const [other,p] of Object.entries(lib.places)) if(other!==id) p.links=(p.links??[]).filter(n=>n!==id);
+      for(const linked of lib.places[id].links) if(lib.places[linked]) lib.places[linked].links=[...new Set([...(lib.places[linked].links??[]),id])];
+      await saveEditorLibrary(lib); ui.notifications.info("Lugar salvo."); openEditor(group);
+    }},cancel:{label:"Cancelar"}},default:"save",
+    render:html=>{const root=html[0];for(const field of ["a","b"]){const input=root.querySelector(`[name="${field}"]`);root.querySelector(`[data-browse="${field}"]`)?.addEventListener("click",()=>openRmmImagePicker(input));input?.addEventListener("change",()=>{const img=root.querySelector(`.rmm-preview-${field}`);img.src=input.value;img.style.display=input.value?"block":"none";img.onerror=()=>{img.style.display="none";};img.onload=()=>{img.style.display=input.value?"block":"none";};});}}
   }).render(true);
 }
 
-function openEditor() {
+function openEditor(selectedGroup = "__RMM_ALL__") {
+  closeRmmDialogs("rmm-editor-main");
   if (!game.user.isGM) return ui.notifications.error("Apenas o Mestre pode abrir o editor do minimapa.");
-  const lib=editorLibrary();
-  const groups=lib.groups??{}, places=lib.places??{};
+  const lib=editorLibrary(), groups=lib.groups??{}, places=lib.places??{};
   lib.tileAId ??= "Wry7xawfCm24XNIQ"; lib.tileBId ??= "Pn1MkVaHshryJKOd";
-  const groupSelect=editorSelectOptions(groups);
-  const placeSelect=editorSelectOptions(places);
-  const groupRows=Object.entries(groups).map(([key,g])=>`<li><b>${esc(key)}</b> — ${esc(g.subtitle??"")} (${g.columns}×${g.rows})</li>`).join("");
-  const placeRows=Object.entries(places).map(([key,p])=>`<li><b>${esc(key)}</b> — ${esc(p.group)} · (${p.x}, ${p.y}) ${p.hidden?"[oculto]":""}</li>`).join("");
-  new Dialog({
-    title:"Room Minimap — Editor do Mestre",
-    content:`<div class="rmm-editor"><style>${EDITOR_CSS}</style><p>Gerencie regiões, lugares, backgrounds e conexões. As alterações ficam salvas na configuração do mundo.</p>
-      <div class="rmm-editor-grid">
-        <section class="rmm-editor-card"><h3>Regiões</h3><div class="form-group"><label>Selecionar região para editar</label><select name="group">${groupSelect}</select></div><div class="rmm-editor-actions"><button type="button" data-action="new-group">＋ Criar região</button><button type="button" data-action="edit-group">Editar selecionada</button><button type="button" data-action="delete-group">Excluir região</button></div><ul>${groupRows||"<li>Nenhuma região criada.</li>"}</ul></section>
-        <section class="rmm-editor-card"><h3>Lugares</h3><div class="form-group"><label>Selecionar lugar para editar</label><select name="place">${placeSelect}</select></div><div class="rmm-editor-actions"><button type="button" data-action="new-place">＋ Criar lugar</button><button type="button" data-action="edit-place">Editar selecionado</button><button type="button" data-action="delete-place">Excluir lugar</button></div><ul>${placeRows||"<li>Nenhum lugar criado.</li>"}</ul></section>
-      </div><section class="rmm-editor-card" style="margin-top:12px"><h3>Tiles de background da cena</h3><div class="rmm-editor-grid"><div class="form-group"><label>ID do Tile A</label><input name="tileAId" value="${esc(lib.tileAId)}"></div><div class="form-group"><label>ID do Tile B</label><input name="tileBId" value="${esc(lib.tileBId)}"></div></div><button type="button" data-action="save-tileids">Salvar IDs dos Tiles</button></section><div class="rmm-editor-actions"><button type="button" data-action="activate">Ativar lugar selecionado</button><button type="button" data-action="clear">Esconder minimapa dos jogadores</button><button type="button" data-action="reveal-all">Revelar todas as salas</button><button type="button" data-action="reset-reveals">Ocultar todas novamente</button></div>
-      <p><small>Para aplicar backgrounds, configure os IDs dos Tiles na macro de ativação ou use a macro auxiliar abaixo. O minimapa não exige Tiles para funcionar.</small></p>
-    </div>`,
-    buttons:{ close:{label:"Fechar"} },
-    render: html=>{
-      const root=html[0];
+  const groupOptions=`<option value="__RMM_ALL__">Todos os grupos</option><option value="__RMM_UNGROUPED__" ${selectedGroup===null?"selected":""}>Lugares Avulsos (sem minimapa)</option>`+Object.entries(groups).map(([id,g])=>`<option value="${esc(id)}" ${selectedGroup===id?"selected":""}>${esc(g.name??id)}</option>`).join("");
+  const filter=selectedGroup===null?null:selectedGroup;
+  const filtered=Object.entries(places).filter(([id,p])=>filter===null?p.group==null:filter==="__RMM_ALL__"?true:p.group===filter);
+  const initialFilter=selectedGroup===null?"__RMM_UNGROUPED__":selectedGroup??"__RMM_ALL__";
+  const placeOptions=filtered.map(([id,p])=>`<option value="${esc(id)}">${esc(p.name??id)} · ${esc(id.slice(0,6))}</option>`).join("");
+  const groupRows=Object.entries(groups).map(([id,g])=>`<li><b>${esc(g.name??id)}</b> — ${esc(g.subtitle??"")} (${g.columns}×${g.rows})</li>`).join("");
+  const placeRows=filtered.map(([id,p])=>`<li><b>${esc(p.name??id)}</b> — ${p.group==null?"LUGAR AVULSO":esc(groups[p.group]?.name??p.group)} · (${p.x}, ${p.y}) ${p.hidden?"[oculto]":""}</li>`).join("");
+  new Dialog({id:"rmm-editor-main",title:"Room Minimap — Editor do Mestre",content:`<div class="rmm-editor"><style>${EDITOR_CSS}</style><p>Gerencie regiões, lugares, backgrounds e conexões. Os lugares são identificados internamente, permitindo nomes repetidos dentro do mesmo grupo.</p>
+    <div class="rmm-editor-grid"><section class="rmm-editor-card"><h3>Grupos</h3><div class="form-group"><label>Selecionar grupo para editar</label><select name="group">${editorSelectOptions(groups,selectedGroup)}</select></div><div class="rmm-editor-actions"><button type="button" data-action="new-group">＋ Criar grupo</button><button type="button" data-action="edit-group">Editar selecionado</button><button type="button" data-action="delete-group">Excluir grupo</button></div><ul>${groupRows||"<li>Nenhum grupo criado.</li>"}</ul></section>
+    <section class="rmm-editor-card"><h3>Lugares</h3><div class="form-group"><label>Filtrar lugares por grupo</label><select name="place-filter">${groupOptions.replace(`value="__RMM_ALL__"`,`value="__RMM_ALL__" ${initialFilter==="__RMM_ALL__"?"selected":""}`)}</select></div><div class="form-group"><label>Selecionar lugar</label><select name="place">${placeOptions}</select></div><div class="rmm-editor-actions"><button type="button" data-action="new-place">＋ Criar lugar neste grupo</button><button type="button" data-action="edit-place">Editar selecionado</button><button type="button" data-action="delete-place">Excluir lugar</button></div><ul>${placeRows||"<li>Nenhum lugar neste grupo.</li>"}</ul></section></div>
+    <section class="rmm-editor-card" style="margin-top:12px"><h3>Tiles de background da cena</h3><div class="rmm-editor-grid"><div class="form-group"><label>ID do Tile A</label><input name="tileAId" value="${esc(lib.tileAId)}"></div><div class="form-group"><label>ID do Tile B</label><input name="tileBId" value="${esc(lib.tileBId)}"></div></div><button type="button" data-action="save-tileids">Salvar IDs dos Tiles</button></section>
+    <div class="rmm-editor-actions"><button type="button" data-action="activate">Ativar lugar selecionado</button><button type="button" data-action="clear">Esconder minimapa dos jogadores</button><button type="button" data-action="reveal-all">Revelar todas as salas</button><button type="button" data-action="reset-reveals">Ocultar todas novamente</button></div><p><small>Para aplicar backgrounds, configure os IDs dos Tiles. O minimapa não exige Tiles para funcionar.</small></p></div>`,buttons:{close:{label:"Fechar"}},render:html=>{
+      const root=html[0], filterEl=root.querySelector('[name="place-filter"]'), placeEl=root.querySelector('[name="place"]');
+      filterEl.addEventListener("change",()=>{const val=filterEl.value;const next=Object.entries(editorLibrary().places).filter(([id,p])=>val==="__RMM_ALL__"?true:val==="__RMM_UNGROUPED__"?p.group==null:p.group===val);placeEl.innerHTML=next.map(([id,p])=>`<option value="${esc(id)}">${esc(p.name??id)} · ${esc(id.slice(0,6))}</option>`).join("");});
       root.querySelectorAll("[data-action]").forEach(btn=>btn.addEventListener("click",async()=>{
-        const action=btn.dataset.action, g=root.querySelector('[name="group"]')?.value, p=root.querySelector('[name="place"]')?.value;
-        const current=editorLibrary();
-        if(action==="save-tileids") { current.tileAId=String(root.querySelector("[name=tileAId]").value).trim(); current.tileBId=String(root.querySelector("[name=tileBId]").value).trim(); await saveEditorLibrary(current); ui.notifications.info("IDs dos Tiles salvos."); return; }
-        if(action==="new-group") return openGroupEditor();
-        if(action==="edit-group") return g?openGroupEditor(g):ui.notifications.warn("Selecione uma região.");
-        if(action==="delete-group") { if(!g)return; if(!Object.values(current.places).some(x=>x.group===g) && await Dialog.confirm({title:"Excluir região",content:`Excluir a região <b>${esc(g)}</b>?`})) { delete current.groups[g]; await saveEditorLibrary(current); openEditor(); } else if(Object.values(current.places).some(x=>x.group===g)) ui.notifications.warn("Remova ou mova os lugares desta região antes de excluí-la."); return; }
-        if(action==="new-place") return openPlaceEditor();
-        if(action==="edit-place") return p?openPlaceEditor(p):ui.notifications.warn("Selecione um lugar.");
-        if(action==="delete-place") { if(!p)return; if(await Dialog.confirm({title:"Excluir lugar",content:`Excluir o lugar <b>${esc(p)}</b>?`})) { delete current.places[p]; for(const room of Object.values(current.places)) room.links=(room.links??[]).filter(n=>n!==p); await saveEditorLibrary(current); openEditor(); } return; }
-        const scene=canvas.scene; if(!scene)return ui.notifications.error("Nenhuma cena ativa.");
-        if(action==="clear") { await game.modules.get(MODULE_ID).api.clear(scene); ui.notifications.info("Minimapa ocultado."); return; }
-        if(action==="reveal-all") { const cfg=scene.getFlag(MODULE_ID,FLAG_CONFIG); if(cfg) await game.modules.get(MODULE_ID).api.revealAll(scene); return; }
-        if(action==="reset-reveals") { await game.modules.get(MODULE_ID).api.resetReveals(scene); return; }
-        if(action==="activate") {
-          if(!p || !current.places[p]) return ui.notifications.warn("Selecione um lugar.");
-          const place=current.places[p], group=current.groups[place.group];
-          if(!group)return ui.notifications.error("A região deste lugar não existe.");
-          const config={ groups:{[place.group]:group}, rooms:Object.fromEntries(Object.entries(current.places).map(([name,r])=>[name,{group:r.group,x:r.x,y:r.y,hidden:r.hidden===true,links:r.links??[]} ])), style:{CELL_W:112,CELL_H:66,GAP_X:30,GAP_Y:26}, autoRevealCurrent:false, fogBeyondHidden:true };
+        const action=btn.dataset.action,g=root.querySelector('[name="group"]')?.value,p=placeEl.value,filterValue=filterEl.value,current=editorLibrary();
+        const chosenGroup=filterValue==="__RMM_UNGROUPED__"?null:filterValue==="__RMM_ALL__"?null:filterValue;
+        if(action==="save-tileids"){current.tileAId=String(root.querySelector("[name=tileAId]").value).trim();current.tileBId=String(root.querySelector("[name=tileBId]").value).trim();await saveEditorLibrary(current);ui.notifications.info("IDs dos Tiles salvos.");return;}
+        if(action==="new-group")return openGroupEditor();
+        if(action==="edit-group")return g?openGroupEditor(g):ui.notifications.warn("Selecione um grupo.");
+        if(action==="delete-group"){if(!g)return;if(!Object.values(current.places).some(x=>x.group===g)&&await confirmRmmAction("Excluir grupo",`Excluir o grupo <b>${esc(g)}</b>?`)){delete current.groups[g];await saveEditorLibrary(current);openEditor("__RMM_ALL__");}else if(Object.values(current.places).some(x=>x.group===g))ui.notifications.warn("Remova ou mova os lugares deste grupo antes de excluí-lo.");return;}
+        if(action==="new-place")return openPlaceEditor(null,chosenGroup);
+        if(action==="edit-place")return p?openPlaceEditor(p):ui.notifications.warn("Selecione um lugar.");
+        if(action==="delete-place"){if(!p)return;if(await confirmRmmAction("Excluir lugar",`Excluir o lugar <b>${esc(current.places[p]?.name??p)}</b>?`)){delete current.places[p];for(const room of Object.values(current.places))room.links=(room.links??[]).filter(n=>n!==p);await saveEditorLibrary(current);openEditor(filterValue==="__RMM_ALL__"?"__RMM_ALL__":chosenGroup);}return;}
+        const scene=canvas.scene;if(!scene)return ui.notifications.error("Nenhuma cena ativa.");
+        if(action==="clear"){await game.modules.get(MODULE_ID).api.clear(scene);ui.notifications.info("Minimapa ocultado.");return;}
+        if(action==="reveal-all"){const cfg=scene.getFlag(MODULE_ID,FLAG_CONFIG);if(cfg)await game.modules.get(MODULE_ID).api.revealAll(scene);return;}
+        if(action==="reset-reveals"){await game.modules.get(MODULE_ID).api.resetReveals(scene);return;}
+        if(action==="activate"){
+          if(!p||!current.places[p])return ui.notifications.warn("Selecione um lugar.");
+          const place=current.places[p],group=place.group==null?null:current.groups[place.group];if(place.group!=null&&!group)return ui.notifications.error("O grupo deste lugar não existe.");
+          const config={groups:group?{[place.group]:group}:{},rooms:Object.fromEntries(Object.entries(current.places).map(([id,r])=>[id,{group:r.group,x:r.x,y:r.y,hidden:r.hidden===true,links:r.links??[]} ])),style:{CELL_W:112,CELL_H:66,GAP_X:30,GAP_Y:26},autoRevealCurrent:false,fogBeyondHidden:true};
           await game.modules.get(MODULE_ID).api.setActive(p,config,scene);
-          const updates=[]; const ta=scene.tiles.get(current.tileAId), tb=scene.tiles.get(current.tileBId);
-          if(place.a && ta) updates.push({_id:ta.id,"texture.src":place.a});
-          if(place.b && tb) updates.push({_id:tb.id,"texture.src":place.b});
-          if(updates.length) await scene.updateEmbeddedDocuments("Tile",updates);
-          if((place.a && !ta)||(place.b && !tb)) ui.notifications.warn("Minimapa ativado, mas um ou mais Tiles configurados não foram encontrados. Confira os IDs.");
-          ui.notifications.info(`Minimapa ativado: ${p}`); return;
+          const updates=[],ta=scene.tiles.get(current.tileAId),tb=scene.tiles.get(current.tileBId);if(place.a&&ta)updates.push({_id:ta.id,"texture.src":place.a});if(place.b&&tb)updates.push({_id:tb.id,"texture.src":place.b});if(updates.length)await scene.updateEmbeddedDocuments("Tile",updates);if((place.a&&!ta)||(place.b&&!tb))ui.notifications.warn("Minimapa ativado, mas um ou mais Tiles configurados não foram encontrados. Confira os IDs.");ui.notifications.info(`Minimapa ativado: ${place.name}`);return;
         }
       }));
-    }
-  }).render(true);
+    }}).render(true);
 }
 
 Hooks.once("init", () => {
