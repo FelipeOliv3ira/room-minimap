@@ -858,8 +858,8 @@ function openPlaceEditor(placeId = null, initialGroup = null) {
       const f=html[0].querySelector("form"), fd=new FormData(f), name=String(fd.get("name")??"").trim();
       if(!name) return ui.notifications.error("Informe o nome do lugar.");
       const selected=String(fd.get("group")??"__RMM_UNGROUPED__"), group=selected==="__RMM_UNGROUPED__"?null:selected;
-      const duplicate=Object.entries(lib.places).find(([id,p])=>id!==placeId && String(p.name??id).trim().toLocaleLowerCase()===name.toLocaleLowerCase() && p.group!==group);
-      if(duplicate) return ui.notifications.error(`Não é possível usar "${name}" neste grupo: esse nome já existe em outro grupo (${duplicate[1].group==null?"Lugares Avulsos":lib.groups[duplicate[1].group]?.name??duplicate[1].group}).`);
+      const duplicate=Object.entries(lib.places).find(([id,p])=>id!==placeId && String(p.name??id).trim().toLocaleLowerCase()===name.toLocaleLowerCase() && p.group===group);
+      if(duplicate) return ui.notifications.error(`Não é possível usar "${name}": já existe outro lugar com esse nome neste mesmo grupo.`);
       const id=placeId ?? foundry.utils.randomID();
       lib.places[id]={id,name,group,a:String(fd.get("a")??"").trim(),b:String(fd.get("b")??"").trim(),x:Math.max(1,Number(fd.get("x"))||1),y:Math.max(1,Number(fd.get("y"))||1),hidden:fd.has("hidden"),links:fd.getAll("links").map(String)};
       for(const [other,p] of Object.entries(lib.places)) if(other!==id) p.links=(p.links??[]).filter(n=>n!==id);
