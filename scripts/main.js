@@ -1,11 +1,8 @@
 const MODULE_ID = "room-minimap";
 const FLAG_ACTIVE = "activeRoom";
 const FLAG_CONFIG = "config";
-const APP_ID = "room-minimap-window";
-
-let RoomMinimap = null;
-let currentApp = null;
-let renderToken = 0;
+const FLAG_REVEALED = "revealed";
+const HUD_ID = "room-minimap-hud";
 
 const esc = s => String(s)
   .replace(/&/g, "&amp;")
@@ -13,28 +10,177 @@ const esc = s => String(s)
   .replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;");
 
-// ===== CLOSE =====
+// ============================================================
+//  STYLE (injected once)
+// ============================================================
 
-async function closeMinimap() {
-  const app = currentApp;
-  currentApp = null;
+const CSS = `
+#${HUD_ID} {
+  position: fixed;
+  top: 12px;
+  right: 60px;
+  z-index: 35;
+  pointer-events: auto;
+  box-sizing: border-box;
+  background: #10141b;
+  border: 1px solid #3a4658;
+  border-radius: 9px;
+  box-shadow: 0 6px 20px #000000a0;
+  color: #cbd5e1;
+  font-family: Arial, sans-serif;
+  user-select: none;
+}
+#${HUD_ID} .rmm-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 6px 10px;
+  cursor: move;
+  border-bottom: 1px solid #303846;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 2px;
+  color: #b6c4d8;
+}
+#${HUD_ID} .rmm-toggle {
+  all: unset;
+  cursor: pointer;
+  padding: 0 4px;
+  font-size: 13px;
+  line-height: 1;
+  color: #8292a8;
+}
+#${HUD_ID} .rmm-toggle:hover { color: #e9f5ff; }
+#${HUD_ID} .rmm-body { padding: 12px; }
+#${HUD_ID}.rmm-collapsed .rmm-body { display: none; }
+#${HUD_ID}.rmm-collapsed .rmm-header { border-bottom: none; }
+`;
 
-  if (app) {
-    try { await app.close(); } catch (e) { /* ignore */ }
-  }
+function injectStyle() {
+  if (document.getElementById(`${HUD_ID}-style`)) return;
+  const style = document.createElement("style");
+  style.id = `${HUD_ID}-style`;
+  style.textContent = CSS;
+  document.head.appendChild(style);
+}
 
-  const stray = foundry.applications.instances.get(APP_ID);
-  if (stray) {
-    try { await stray.close(); } catch (e) { /* ignore */ }
+// ============================================================
+//  CLIENT-SIDE HUD STATE (position / collapsed)
+// ============================================================
+
+function loadHudState() {
+  try {
+    return game.settings.get(MODULE_ID, "hudState") ?? {};
+  } catch (e) {
+    return {};
   }
 }
 
-// ===== RENDER =====
+function saveHudState(patch) {
+  try {
+    game.settings.set(MODULE_ID, "hudState", { ...loadHudState(), ...patch });
+  } catch (e) { /* ignore */ }
+}
 
-async function renderMinimap(scene) {
-  const myToken = ++renderToken;
+// ============================================================
+//  HUD ELEMENT
+// ============================================================
 
-  if (!scene) return closeMinimap();
+function removeHud() {
+  document.getElementById(HUD_ID)?.remove();
+}
+
+function getHud() {
+  let hud = document.getElementById(HUD_ID);
+  if (hud) return hud;
+
+  hud = document.createElement("div");
+  hud.id = HUD_ID;
+  hud.innerHTML = `
+    <div class="rmm-header">
+      <span class="rmm-title"></span>
+      <button type="button" class="rmm-toggle" title="Minimizar / expandir">▾</button>
+    </div>
+    <div class="rmm-body"></div>
+  `;
+
+  (document.getElementById("interface") ?? document.body).appendChild(hud);
+
+  const header = hud.querySelector(".rmm-header");
+  const toggle = hud.querySelector(".rmm-toggle");
+  const body = hud.querySelector(".rmm-body");
+
+  // Restore position / collapsed state
+  const st = loadHudState();
+
+  if (Number.isFinite(st.left) && Number.isFinite(st.top)) {
+    hud.style.left = `${Math.max(0, Math.min(st.left, window.innerWidth - 80))}px`;
+    hud.style.top = `${Math.max(0, Math.min(st.top, window.innerHeight - 40))}px`;
+    hud.style.right = "auto";
+  }
+
+  const applyCollapsed = collapsed => {
+    hud.classList.toggle("rmm-collapsed", collapsed);
+    toggle.textContent = collapsed ? "▸" : "▾";
+  };
+
+  applyCollapsed(!!st.collapsed);
+
+  toggle.addEventListener("click", () => {
+    const collapsed = !hud.classList.contains("rmm-collapsed");
+    applyCollapsed(collapsed);
+    saveHudState({ collapsed });
+  });
+
+  // Dragging
+  header.addEventListener("pointerdown", ev => {
+    if (ev.target.closest(".rmm-toggle")) return;
+
+    const rect = hud.getBoundingClientRect();
+    const dx = ev.clientX - rect.left;
+    const dy = ev.clientY - rect.top;
+
+    header.setPointerCapture(ev.pointerId);
+
+    const move = e => {
+      const left = Math.max(0, Math.min(e.clientX - dx, window.innerWidth - 80));
+      const top = Math.max(0, Math.min(e.clientY - dy, window.innerHeight - 40));
+      hud.style.left = `${left}px`;
+      hud.style.top = `${top}px`;
+      hud.style.right = "auto";
+    };
+
+    const up = () => {
+      header.removeEventListener("pointermove", move);
+      header.removeEventListener("pointerup", up);
+      saveHudState({
+        left: parseInt(hud.style.left, 10),
+        top: parseInt(hud.style.top, 10)
+      });
+    };
+
+    header.addEventListener("pointermove", move);
+    header.addEventListener("pointerup", up);
+  });
+
+  // GM: click a hidden room to reveal / hide it
+  body.addEventListener("click", ev => {
+    if (!game.user.isGM) return;
+    const node = ev.target.closest("[data-room][data-can-toggle='1']");
+    if (!node) return;
+    game.modules.get(MODULE_ID)?.api?.toggleReveal(node.dataset.room);
+  });
+
+  return hud;
+}
+
+// ============================================================
+//  RENDER
+// ============================================================
+
+function renderMinimap(scene) {
+  if (!scene) return removeHud();
 
   const active = scene.getFlag(MODULE_ID, FLAG_ACTIVE);
 
@@ -45,15 +191,18 @@ async function renderMinimap(scene) {
     cfg = null;
   }
 
-  if (!cfg || !active) return closeMinimap();
+  if (!cfg || !active) return removeHud();
 
   const rooms = cfg.rooms;
   const room = rooms[active];
 
-  if (!room || !room.group) return closeMinimap();
+  if (!room || !room.group) return removeHud();
 
   const group = cfg.groups[room.group];
-  if (!group) return closeMinimap();
+  if (!group) return removeHud();
+
+  const isGM = game.user.isGM;
+  const revealed = new Set(scene.getFlag(MODULE_ID, FLAG_REVEALED) ?? []);
 
   const { CELL_W, CELL_H, GAP_X, GAP_Y } = cfg.style;
   const STEP_X = CELL_W + GAP_X;
@@ -96,185 +245,198 @@ async function renderMinimap(scene) {
   // ===== ROOMS =====
 
   let nodes = "";
+  let anyHidden = false;
 
   for (const [name, data] of groupRooms) {
     const isActive = name === active;
 
+    const configHidden = data.hidden === true;
+    const unrevealed = configHidden && !revealed.has(name);
+    const concealed = unrevealed && !isGM;       // players see "???"
+    const gmHiddenMark = unrevealed && isGM;     // GM sees the real name + mark
+
+    if (configHidden) anyHidden = true;
+
+    const label = concealed ? "???" : name;
+
+    const tag = isActive
+      ? "◆ ATUAL"
+      : (gmHiddenMark ? "◇ OCULTA" : "◇ SALA");
+
+    const tagColor = isActive
+      ? "#70c5ff"
+      : (gmHiddenMark ? "#e0b04a" : "#78869a");
+
+    const borderColor = isActive
+      ? "#62b9ff"
+      : (gmHiddenMark ? "#b8923c" : "#596273");
+
+    const borderStyle = gmHiddenMark ? "dashed" : "solid";
+
     const x = (data.x - 1) * STEP_X;
     const y = (data.y - 1) * STEP_Y;
 
+    const canToggle = isGM && configHidden;
+
     nodes += `
-      <div style="
-        position:absolute;
-        left:${x}px;
-        top:${y}px;
-        width:${CELL_W}px;
-        height:${CELL_H}px;
-        box-sizing:border-box;
+      <div
+        data-room="${esc(name)}"
+        data-can-toggle="${canToggle ? 1 : 0}"
+        title="${canToggle ? (unrevealed ? "Clique para revelar" : "Clique para ocultar de novo") : ""}"
+        style="
+          position:absolute;
+          left:${x}px;
+          top:${y}px;
+          width:${CELL_W}px;
+          height:${CELL_H}px;
+          box-sizing:border-box;
 
-        display:flex;
-        flex-direction:column;
-        align-items:center;
-        justify-content:center;
-        gap:5px;
+          display:flex;
+          flex-direction:column;
+          align-items:center;
+          justify-content:center;
+          gap:5px;
 
-        border-radius:9px;
+          border-radius:9px;
 
-        background:${isActive
-          ? "linear-gradient(145deg,#164c7c,#0c2944)"
-          : "linear-gradient(145deg,#292f3a,#171c25)"};
+          background:${isActive
+            ? "linear-gradient(145deg,#164c7c,#0c2944)"
+            : "linear-gradient(145deg,#292f3a,#171c25)"};
 
-        border:1px solid ${isActive ? "#62b9ff" : "#596273"};
+          border:1px ${borderStyle} ${borderColor};
 
-        box-shadow:${isActive
-          ? "0 0 15px #168bff70,inset 0 0 12px #399aff35"
-          : "0 3px 8px #00000060"};
+          box-shadow:${isActive
+            ? "0 0 15px #168bff70,inset 0 0 12px #399aff35"
+            : "0 3px 8px #00000060"};
 
-        color:${isActive ? "#e9f5ff" : "#c4ccd8"};
+          color:${isActive ? "#e9f5ff" : "#c4ccd8"};
+          opacity:${concealed && !isActive ? 0.8 : 1};
+          cursor:${canToggle ? "pointer" : "default"};
 
-        font-family:Arial,sans-serif;
-        font-size:11px;
-        font-weight:600;
-        text-align:center;
-        padding:5px;
-        overflow:hidden;
-      ">
+          font-family:Arial,sans-serif;
+          font-size:${concealed ? 16 : 11}px;
+          font-weight:600;
+          text-align:center;
+          padding:5px;
+          overflow:hidden;
+        ">
         <div style="
           font-size:9px;
           letter-spacing:2px;
-          color:${isActive ? "#70c5ff" : "#78869a"};
+          color:${tagColor};
         ">
-          ${isActive ? "◆ ATUAL" : "◇ SALA"}
+          ${tag}
         </div>
 
-        <div style="line-height:1.2;max-width:100%;overflow-wrap:anywhere;">
-          ${esc(name)}
+        <div style="
+          line-height:1.2;
+          max-width:100%;
+          overflow-wrap:anywhere;
+        ">
+          ${esc(label)}
         </div>
       </div>
     `;
   }
 
-  // ===== WINDOW CONTENT =====
+  // ===== BODY CONTENT =====
+
+  const gmHint = (isGM && anyHidden)
+    ? `<div style="margin-top:6px;text-align:center;font-size:9px;color:#b8923c;">
+         Mestre: clique em uma sala oculta para revelar
+       </div>`
+    : "";
 
   const html = `
     <div style="
-      background:#10141b;
-      padding:12px;
-      border-radius:7px;
-      color:#cbd5e1;
-      font-family:Arial,sans-serif;
+      font-size:10px;
+      letter-spacing:3px;
+      color:#8292a8;
+      margin-bottom:12px;
+      text-align:center;
     ">
-      <div style="
-        font-size:10px;
-        letter-spacing:3px;
-        color:#8292a8;
-        margin-bottom:12px;
-        text-align:center;
-      ">
-        ${esc(group.subtitle)}
-      </div>
-
-      <div style="
-        position:relative;
-        width:${mapWidth}px;
-        height:${mapHeight}px;
-        margin:auto;
-      ">
-        <svg
-          width="${mapWidth}" height="${mapHeight}"
-          viewBox="0 0 ${mapWidth} ${mapHeight}"
-          style="position:absolute;inset:0;overflow:visible;pointer-events:none;"
-        >
-          ${connections}
-        </svg>
-
-        ${nodes}
-      </div>
-
-      <div style="
-        margin-top:12px;
-        border-top:1px solid #303846;
-        padding-top:9px;
-        display:flex;
-        justify-content:center;
-        gap:12px;
-        font-size:9px;
-        color:#8492a6;
-      ">
-        <span style="color:#62b9ff;">◆</span>
-        LOCAL ATUAL
-        <span style="color:#78869a;">◇</span>
-        OUTRAS SALAS
-      </div>
+      ${esc(group.subtitle)}
     </div>
+
+    <div style="
+      position:relative;
+      width:${mapWidth}px;
+      height:${mapHeight}px;
+      margin:auto;
+    ">
+      <svg
+        width="${mapWidth}" height="${mapHeight}"
+        viewBox="0 0 ${mapWidth} ${mapHeight}"
+        style="position:absolute;inset:0;overflow:visible;pointer-events:none;"
+      >
+        ${connections}
+      </svg>
+
+      ${nodes}
+    </div>
+
+    <div style="
+      margin-top:12px;
+      border-top:1px solid #303846;
+      padding-top:9px;
+      display:flex;
+      justify-content:center;
+      gap:12px;
+      font-size:9px;
+      color:#8492a6;
+    ">
+      <span style="color:#62b9ff;">◆</span>
+      LOCAL ATUAL
+      <span style="color:#78869a;">◇</span>
+      OUTRAS SALAS
+    </div>
+    ${gmHint}
   `;
 
-  await closeMinimap();
-
-  // A newer render started while we were closing the old window
-  if (myToken !== renderToken) return;
-
-  const width = mapWidth + 50;
-
-  const app = new RoomMinimap(
-    {
-      id: APP_ID,
-      position: {
-        top: 20,
-        left: window.innerWidth - width,
-        width,
-        height: "auto"
-      },
-      window: {
-        resizable: true,
-        minimizable: true
-      }
-    },
-    html,
-    group.title
-  );
-
-  currentApp = app;
-  await app.render({ force: true });
+  const hud = getHud();
+  hud.style.width = `${mapWidth + 26}px`;
+  hud.querySelector(".rmm-title").textContent = group.title;
+  hud.querySelector(".rmm-body").innerHTML = html;
 }
 
-// ===== INIT: window class + API =====
+// ============================================================
+//  REVEAL HELPERS (GM)
+// ============================================================
+
+async function setRevealed(name, value, scene = canvas.scene) {
+  if (!game.user.isGM) {
+    throw new Error("Room Minimap: only the GM can reveal rooms.");
+  }
+  if (!scene) throw new Error("Room Minimap: no active scene.");
+
+  const set = new Set(scene.getFlag(MODULE_ID, FLAG_REVEALED) ?? []);
+
+  if (value) set.add(name);
+  else set.delete(name);
+
+  await scene.setFlag(MODULE_ID, FLAG_REVEALED, [...set]);
+}
+
+// ============================================================
+//  INIT: settings + API
+// ============================================================
 
 Hooks.once("init", () => {
-  const { ApplicationV2 } = foundry.applications.api;
+  injectStyle();
 
-  RoomMinimap = class RoomMinimap extends ApplicationV2 {
-    constructor(options, html, title) {
-      super(options);
-      this._mmHtml = html;
-      this._mmTitle = title;
-    }
-
-    get title() {
-      return this._mmTitle;
-    }
-
-    async _renderHTML(context, options) {
-      return this._mmHtml;
-    }
-
-    _replaceHTML(result, content, options) {
-      content.innerHTML = result;
-    }
-
-    async _onRender(context, options) {
-      await super._onRender?.(context, options);
-      this.element.style.background = "#10141b";
-      this.element.style.border = "1px solid #3a4658";
-    }
-  };
+  game.settings.register(MODULE_ID, "hudState", {
+    scope: "client",
+    config: false,
+    type: Object,
+    default: {}
+  });
 
   const module = game.modules.get(MODULE_ID);
 
   module.api = {
     /**
-     * GM only. Stores the minimap config and the active place on the scene.
-     * Every client reacts to the scene update and opens/updates/closes the window.
+     * GM only. Stores the config and the active place on the scene.
+     * Every client reacts and shows/updates/hides the minimap.
      */
     async setActive(choice, config, scene = canvas.scene) {
       if (!game.user.isGM) {
@@ -282,36 +444,65 @@ Hooks.once("init", () => {
       }
       if (!scene) throw new Error("Room Minimap: no active scene.");
 
-      await scene.update({
+      const update = {
         [`flags.${MODULE_ID}.${FLAG_CONFIG}`]: JSON.stringify(config),
         [`flags.${MODULE_ID}.${FLAG_ACTIVE}`]: choice
-      });
+      };
+
+      // Optional: entering a hidden room reveals it
+      if (config?.autoRevealCurrent && config.rooms?.[choice]?.hidden) {
+        const set = new Set(scene.getFlag(MODULE_ID, FLAG_REVEALED) ?? []);
+        set.add(choice);
+        update[`flags.${MODULE_ID}.${FLAG_REVEALED}`] = [...set];
+      }
+
+      await scene.update(update);
     },
 
-    /** GM only. Removes the minimap from every client for this scene. */
+    /** GM only. Hides the minimap on every client for this scene. */
     async clear(scene = canvas.scene) {
-      if (!game.user.isGM) return;
-      if (!scene) return;
-      await scene.update({
-        [`flags.${MODULE_ID}.-=${FLAG_ACTIVE}`]: null
-      });
+      if (!game.user.isGM || !scene) return;
+      await scene.update({ [`flags.${MODULE_ID}.-=${FLAG_ACTIVE}`]: null });
+    },
+
+    /** GM only. Reveal / hide / toggle a room (by name). */
+    reveal: (name, scene) => setRevealed(name, true, scene),
+    hide: (name, scene) => setRevealed(name, false, scene),
+    toggleReveal(name, scene = canvas.scene) {
+      const set = new Set(scene?.getFlag(MODULE_ID, FLAG_REVEALED) ?? []);
+      return setRevealed(name, !set.has(name), scene);
+    },
+
+    /** GM only. Reveal every room / hide every room again. */
+    async revealAll(scene = canvas.scene) {
+      if (!game.user.isGM || !scene) return;
+      let cfg = null;
+      try { cfg = JSON.parse(scene.getFlag(MODULE_ID, FLAG_CONFIG) ?? "null"); } catch (e) { /* ignore */ }
+      if (!cfg) return;
+      await scene.setFlag(MODULE_ID, FLAG_REVEALED, Object.keys(cfg.rooms));
+    },
+    async resetReveals(scene = canvas.scene) {
+      if (!game.user.isGM || !scene) return;
+      await scene.setFlag(MODULE_ID, FLAG_REVEALED, []);
     },
 
     /** Any client. Redraws the minimap for the viewed scene. */
     refresh() {
-      return renderMinimap(canvas.scene);
+      renderMinimap(canvas.scene);
     }
   };
 });
 
-// ===== SYNC HOOKS (run on every client) =====
+// ============================================================
+//  SYNC HOOKS (run on every client)
+// ============================================================
 
 // Reload, late join, or scene change
 Hooks.on("canvasReady", canvas => {
   renderMinimap(canvas.scene);
 });
 
-// GM changed the place
+// GM changed the place or revealed a room
 Hooks.on("updateScene", (scene, changes) => {
   if (scene.id !== canvas.scene?.id) return;
   if (!foundry.utils.hasProperty(changes, `flags.${MODULE_ID}`)) return;
