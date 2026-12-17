@@ -175,6 +175,88 @@ function getHud() {
   return hud;
 }
 
+
+// ============================================================
+//  VISIBILITY (fog beyond unrevealed hidden rooms)
+// ============================================================
+
+/**
+ * Decides what PLAYERS can see.
+ * - Starts at the active room and walks through the links.
+ * - An unrevealed hidden room is shown (as ???) but the walk stops there:
+ *   rooms and paths behind it stay completely invisible.
+ * - The active room always expands (the party is there).
+ * - Rooms not connected to the active room are not affected.
+ * Returns { visible, expanded }:
+ *   visible  = rooms drawn for players
+ *   expanded = rooms whose connections are drawn for players
+ */
+function computeVisibility(rooms, names, active, revealed, fog) {
+  const all = new Set(names);
+
+  if (!fog) {
+    return { visible: new Set(all), expanded: new Set(all) };
+  }
+
+  const adj = new Map(names.map(n => [n, new Set()]));
+
+  for (const n of names) {
+    for (const l of (rooms[n].links || [])) {
+      if (!all.has(l)) continue;
+      adj.get(n).add(l);
+      adj.get(l).add(n);
+    }
+  }
+
+  const isBlocked = n => rooms[n].hidden === true && !revealed.has(n);
+
+  // Everything connected to the active room, ignoring blocking
+  const component = new Set([active]);
+  const stack = [active];
+
+  while (stack.length) {
+    const n = stack.pop();
+    for (const m of adj.get(n)) {
+      if (!component.has(m)) {
+        component.add(m);
+        stack.push(m);
+      }
+    }
+  }
+
+  const visible = new Set();
+  const expanded = new Set();
+
+  // Rooms with no path to the active room keep the old behavior (always shown)
+  for (const n of names) {
+    if (!component.has(n)) {
+      visible.add(n);
+      expanded.add(n);
+    }
+  }
+
+  visible.add(active);
+  const queue = [active];
+
+  while (queue.length) {
+    const n = queue.shift();
+
+    // Unrevealed hidden room: visible as ???, but nothing beyond it
+    if (n !== active && isBlocked(n)) continue;
+
+    expanded.add(n);
+
+    for (const m of adj.get(n)) {
+      if (!visible.has(m)) {
+        visible.add(m);
+        queue.push(m);
+      }
+    }
+  }
+
+  return { visible, expanded };
+}
+
 // ============================================================
 //  RENDER
 // ============================================================
@@ -214,9 +296,22 @@ function renderMinimap(scene) {
   const mapWidth = group.columns * STEP_X - GAP_X;
   const mapHeight = group.rows * STEP_Y - GAP_Y;
 
+  // ===== VISIBILITY =====
+
+  const fog = cfg.fogBeyondHidden !== false;
+
+  const { visible, expanded } = computeVisibility(
+    rooms,
+    groupRooms.map(([name]) => name),
+    active,
+    revealed,
+    fog
+  );
+
   // ===== CONNECTIONS =====
 
   let connections = "";
+  const seenLinks = new Set();
 
   for (const [name, data] of groupRooms) {
     for (const linkedName of (data.links || [])) {
@@ -225,7 +320,22 @@ function renderMinimap(scene) {
       if (!linked || linked.group !== room.group) continue;
 
       // Avoid drawing the same connection twice
-      if (name.localeCompare(linkedName) > 0) continue;
+      const key = [name, linkedName].sort().join("||");
+      if (seenLinks.has(key)) continue;
+      seenLinks.add(key);
+
+      // Players only see a path if both ends are visible
+      // and at least one end is a room they actually know.
+      const shownToPlayers =
+        visible.has(name) &&
+        visible.has(linkedName) &&
+        (expanded.has(name) || expanded.has(linkedName));
+
+      if (!isGM && !shownToPlayers) continue;
+
+      // GM sees paths that players can't see, faded and dashed
+      const dim = isGM && !shownToPlayers;
+      const dash = dim ? 'stroke-dasharray="4 5"' : "";
 
       const x1 = (data.x - 1) * STEP_X + CELL_W / 2;
       const y1 = (data.y - 1) * STEP_Y + CELL_H / 2;
@@ -234,10 +344,10 @@ function renderMinimap(scene) {
       const y2 = (linked.y - 1) * STEP_Y + CELL_H / 2;
 
       connections += `
-        <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
-          stroke="#64748b" stroke-width="3" stroke-linecap="round" opacity="0.65" />
-        <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}"
-          stroke="#a5b4c8" stroke-width="1" stroke-linecap="round" opacity="0.45" />
+        <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${dash}
+          stroke="#64748b" stroke-width="3" stroke-linecap="round" opacity="${dim ? 0.3 : 0.65}" />
+        <line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" ${dash}
+          stroke="#a5b4c8" stroke-width="1" stroke-linecap="round" opacity="${dim ? 0.2 : 0.45}" />
       `;
     }
   }
@@ -251,27 +361,33 @@ function renderMinimap(scene) {
     const isActive = name === active;
 
     const configHidden = data.hidden === true;
+    if (configHidden) anyHidden = true;
+
+    const seenByPlayers = visible.has(name);
+
+    // Rooms behind a ??? room do not exist for players
+    if (!isGM && !seenByPlayers) continue;
+
+    const shadowed = isGM && !seenByPlayers;     // GM only: players can't see it
     const unrevealed = configHidden && !revealed.has(name);
     const concealed = unrevealed && !isGM;       // players see "???"
-    const gmHiddenMark = unrevealed && isGM;     // GM sees the real name + mark
-
-    if (configHidden) anyHidden = true;
+    const gmHiddenMark = unrevealed && isGM && !shadowed;
 
     const label = concealed ? "???" : name;
 
     const tag = isActive
       ? "◆ ATUAL"
-      : (gmHiddenMark ? "◇ OCULTA" : "◇ SALA");
+      : (shadowed ? "◇ ESCONDIDA" : (gmHiddenMark ? "◇ OCULTA" : "◇ SALA"));
 
     const tagColor = isActive
       ? "#70c5ff"
-      : (gmHiddenMark ? "#e0b04a" : "#78869a");
+      : ((shadowed || gmHiddenMark) ? "#e0b04a" : "#78869a");
 
     const borderColor = isActive
       ? "#62b9ff"
-      : (gmHiddenMark ? "#b8923c" : "#596273");
+      : (shadowed ? "#6b5a35" : (gmHiddenMark ? "#b8923c" : "#596273"));
 
-    const borderStyle = gmHiddenMark ? "dashed" : "solid";
+    const borderStyle = (shadowed || gmHiddenMark) ? "dashed" : "solid";
 
     const x = (data.x - 1) * STEP_X;
     const y = (data.y - 1) * STEP_Y;
@@ -310,7 +426,7 @@ function renderMinimap(scene) {
             : "0 3px 8px #00000060"};
 
           color:${isActive ? "#e9f5ff" : "#c4ccd8"};
-          opacity:${concealed && !isActive ? 0.8 : 1};
+          opacity:${shadowed ? 0.55 : (concealed && !isActive ? 0.8 : 1)};
           cursor:${canToggle ? "pointer" : "default"};
 
           font-family:Arial,sans-serif;
@@ -343,7 +459,7 @@ function renderMinimap(scene) {
 
   const gmHint = (isGM && anyHidden)
     ? `<div style="margin-top:6px;text-align:center;font-size:9px;color:#b8923c;">
-         Mestre: clique em uma sala oculta para revelar
+         Mestre: clique em uma sala oculta para revelar. Tracejado = jogadores não veem
        </div>`
     : "";
 
