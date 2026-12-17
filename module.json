@@ -2,7 +2,7 @@
   "id": "room-minimap",
   "title": "Room Minimap",
   "description": "JRPG-style room minimap with a GM editor for regions, places, backgrounds, links and hidden-room control.",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "compatibility": {
     "minimum": "13",
     "verified": "14"
